@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Simple Project Management Tool</title>
+  <style>
+    :root{
+      --bg: #0f172a;
+      --card: #0b1220;
+      --muted: #94a3b8;
+      --accent: #7c3aed;
+      --glass: rgba(255,255,255,0.03);
+      --success: #10b981;
+      --danger: #ef4444;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,'Helvetica Neue',Arial; background:linear-gradient(180deg,#071028 0%, #071226 100%);color:#e6eef8}
+    .app{max-width:1200px;margin:28px auto;padding:20px}
+    header{display:flex;gap:16px;align-items:center;justify-content:space-between}
+    h1{font-size:20px;margin:0}
+    .controls{display:flex;gap:8px;align-items:center}
+    .btn{background:var(--accent);border:none;padding:8px 12px;border-radius:8px;color:white;cursor:pointer}
+    .btn.ghost{background:transparent;border:1px solid rgba(255,255,255,0.06)}
+    .search{background:var(--glass);border-radius:10px;padding:6px 10px;color:var(--muted);border:1px solid rgba(255,255,255,0.03)}
+
+    .board{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:18px}
+    .column{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:12px;border-radius:12px;min-height:260px;border:1px solid rgba(255,255,255,0.03)}
+    .column h3{display:flex;justify-content:space-between;align-items:center;margin:0 0 8px 0;font-size:14px}
+    .dropzone{min-height:120px;padding:6px;border-radius:8px}
+
+    .card{background:linear-gradient(180deg,#07172a,#061426);padding:10px;border-radius:10px;margin-bottom:10px;border:1px solid rgba(255,255,255,0.03);cursor:grab}
+    .card.dragging{opacity:0.5}
+    .card .title{font-weight:600}
+    .card .meta{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;margin-top:6px}
+    .chip{display:inline-block;padding:4px 8px;border-radius:999px;font-size:12px}
+    .priority-low{background:#064e3b;color:#a7f3d0}
+    .priority-med{background:#92400e;color:#ffd8b5}
+    .priority-high{background:#7f1d1d;color:#ffdede}
+
+    .sidebar{margin-top:18px;display:flex;gap:12px;align-items:center}
+    .list{display:flex;gap:8px;align-items:center}
+
+    /* modal */
+    .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center}
+    .modal{background:linear-gradient(180deg,#071226,#08142a);padding:16px;border-radius:12px;width:420px;border:1px solid rgba(255,255,255,0.04)}
+    .field{display:flex;flex-direction:column;margin-bottom:8px}
+    label{font-size:12px;color:var(--muted);margin-bottom:6px}
+    input[type=text],textarea,select,input[type=date]{background:transparent;border:1px solid rgba(255,255,255,0.04);padding:8px;border-radius:8px;color:#e6eef8}
+    textarea{min-height:80px}
+    .row{display:flex;gap:8px}
+    .small{flex:1}
+
+    footer{margin-top:18px;color:var(--muted);font-size:13px}
+
+    @media(max-width:900px){.board{grid-template-columns:repeat(2,1fr)}.modal{width:320px}}
+    @media(max-width:520px){.board{grid-template-columns:1fr}.controls{flex-direction:column;align-items:flex-start}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div>
+        <h1>Project Management - Simple Kanban</h1>
+        <div style="color:var(--muted);font-size:13px">Lightweight demo — HTML/CSS/JS with localStorage</div>
+      </div>
+      <div class="controls">
+        <input id="search" class="search" placeholder="Search tasks or projects..." />
+        <button id="newProjectBtn" class="btn ghost">New Project</button>
+        <button id="newTaskBtn" class="btn">+ New Task</button>
+      </div>
+    </header>
+
+    <div class="sidebar">
+      <div class="list">
+        <label style="color:var(--muted);font-size:13px;margin-right:6px">Project:</label>
+        <select id="projectSelect" style="background:transparent;border-radius:8px;padding:6px;border:1px solid rgba(255,255,255,0.03);color:#e6eef8"></select>
+      </div>
+      <div style="margin-left:auto;color:var(--muted);font-size:13px">Drag & drop cards between columns</div>
+    </div>
+
+    <main class="board" id="board">
+      <!-- columns will be injected here -->
+    </main>
+
+    <footer>
+      <span>Columns: Backlog · In Progress · Review · Done</span>
+    </footer>
+  </div>
+
+  <!-- Modal -->
+  <div id="modalRoot" style="display:none"></div>
+
+  <script>
+    // Simple data model + persistence
+    const COLUMNS = ['Backlog','In Progress','Review','Done'];
+    const LS_KEY = 'pm_tool_v1';
+
+    function uid(prefix='id'){return prefix+Math.random().toString(36).slice(2,9)}
+
+    let state = { projects: [] , activeProjectId: null };
+
+    function save(){localStorage.setItem(LS_KEY, JSON.stringify(state))}
+    function load(){
+      const raw = localStorage.getItem(LS_KEY);
+      if(raw){ try{ state = JSON.parse(raw); } catch(e){ console.error(e); }
+      }
+      if(!state.projects) state = { projects:[], activeProjectId:null }
+    }
+
+    // Seed if empty
+    function seed(){
+      if(state.projects.length===0){
+        const p = { id: uid('p'), name: 'Personal Project', tasks: [
+          {id: uid('t'), title:'Plan landing page',desc:'Create hero & sections',status:'Backlog',priority:'med',due:null},
+          {id: uid('t'), title:'Setup repository',desc:'Initialize git and README',status:'In Progress',priority:'low',due:null},
+          {id: uid('t'), title:'User testing',desc:'Schedule testing sessions',status:'Review',priority:'high',due:null},
+        ] }
+        state.projects.push(p);
+        state.activeProjectId = p.id;
+        save();
+      }
+    }
+
+    // UI rendering
+    const board = document.getElementById('board');
+    const projectSelect = document.getElementById('projectSelect');
+    const searchInput = document.getElementById('search');
+
+    function getActiveProject(){return state.projects.find(p=>p.id===state.activeProjectId) || state.projects[0]}
+
+    function renderProjects(){
+      projectSelect.innerHTML = '';
+      state.projects.forEach(p=>{
+        const opt = document.createElement('option'); opt.value = p.id; opt.textContent = p.name; projectSelect.appendChild(opt);
+      })
+      if(state.activeProjectId) projectSelect.value = state.activeProjectId;
+    }
+
+    function clearBoard(){board.innerHTML=''}
+
+    function makeCardElement(task){
+      const el = document.createElement('div'); el.className='card'; el.draggable = true; el.dataset.id = task.id;
+      el.innerHTML = `
+        <div class="title">${escapeHtml(task.title)}</div>
+        <div style="font-size:13px;margin-top:6px;color:var(--muted)">${escapeHtml(task.desc || '')}</div>
+        <div class="meta">
+          <div>${task.due ? formatDate(task.due) : ''}</div>
+          <div>${renderPriority(task.priority)}</div>
+        </div>`;
+
+      el.addEventListener('dblclick', ()=>openTaskModal(task.id));
+      el.addEventListener('dragstart', e=>{ el.classList.add('dragging'); e.dataTransfer.setData('text/plain',task.id); });
+      el.addEventListener('dragend', ()=>{ el.classList.remove('dragging'); });
+      return el;
+    }
+
+    function renderBoard(){
+      clearBoard();
+      const project = getActiveProject(); if(!project) return;
+      const q = (searchInput.value||'').trim().toLowerCase();
+      COLUMNS.forEach(col=>{
+        const colEl = document.createElement('section'); colEl.className='column';
+        const tasks = project.tasks.filter(t=>t.status===col && (q==='' || (t.title+t.desc).toLowerCase().includes(q)));
+        colEl.innerHTML = `<h3>${col} <span style="font-size:12px;color:var(--muted)">${tasks.length}</span></h3>`;
+        const drop = document.createElement('div'); drop.className='dropzone';
+        drop.addEventListener('dragover', e=>e.preventDefault());
+        drop.addEventListener('drop', e=>{
+          e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); moveTaskTo(id,col); renderBoard(); save();
+        });
+
+        tasks.forEach(t=> drop.appendChild(makeCardElement(t)) );
+        colEl.appendChild(drop);
+        board.appendChild(colEl);
+      })
+    }
+
+    function renderPriority(p){ if(!p) return ''; if(p==='low') return '<span class="chip priority-low">Low</span>'; if(p==='med') return '<span class="chip priority-med">Medium</span>'; return '<span class="chip priority-high">High</span>' }
+
+    function moveTaskTo(taskId, status){ const project = getActiveProject(); const t = project.tasks.find(x=>x.id===taskId); if(!t) return; t.status = status; }
+
+    // Modal CRUD
+    function openTaskModal(taskId=null){
+      const project = getActiveProject();
+      const task = project.tasks.find(t=>t.id===taskId) || { id:uid('t'), title:'',desc:'',priority:'med',status:'Backlog',due:null };
+      const isNew = !project.tasks.find(t=>t.id===taskId);
+
+      const root = document.getElementById('modalRoot'); root.innerHTML = '';
+      const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
+      const modal = document.createElement('div'); modal.className='modal';
+
+      modal.innerHTML = `
+        <h3 style="margin-top:0">${isNew? 'New Task':'Edit Task'}</h3>
+        <div class="field"><label>Title</label><input id="t_title" type="text" value="${escapeHtml(task.title)}" /></div>
+        <div class="field"><label>Description</label><textarea id="t_desc">${escapeHtml(task.desc)}</textarea></div>
+        <div class="row">
+          <div class="field small"><label>Priority</label>
+            <select id="t_pri"><option value="low">Low</option><option value="med">Medium</option><option value="high">High</option></select>
+          </div>
+          <div class="field small"><label>Due</label><input id="t_due" type="date" value="${task.due || ''}" /></div>
+        </div>
+        <div class="row" style="margin-top:10px;justify-content:space-between">
+          <div>
+            <button id="saveBtn" class="btn">Save</button>
+            <button id="cancelBtn" class="btn ghost">Cancel</button>
+          </div>
+          <div>
+            ${isNew ? '' : '<button id="deleteBtn" class="btn ghost">Delete</button>'}
+          </div>
+        </div>
+      `;
+
+      backdrop.appendChild(modal); root.appendChild(backdrop); root.style.display = 'block';
+      document.getElementById('t_pri').value = task.priority || 'med';
+
+      document.getElementById('cancelBtn').onclick = ()=>{ root.style.display='none'; root.innerHTML=''; }
+      document.getElementById('saveBtn').onclick = ()=>{
+        const title = document.getElementById('t_title').value.trim();
+        if(!title){ alert('Title required'); return; }
+        task.title = title; task.desc = document.getElementById('t_desc').value.trim(); task.priority = document.getElementById('t_pri').value; task.due = document.getElementById('t_due').value || null; if(isNew) { project.tasks.push(task); }
+        save(); renderBoard(); renderProjects(); root.style.display='none'; root.innerHTML='';
+      }
+      if(!isNew){ document.getElementById('deleteBtn').onclick = ()=>{
+          if(confirm('Delete this task?')){ project.tasks = project.tasks.filter(x=>x.id!==task.id); save(); renderBoard(); root.style.display='none'; root.innerHTML=''; }
+      }}
+
+    }
+
+    // Project modal
+    function openProjectModal(existingId=null){
+      const p = state.projects.find(x=>x.id===existingId) || { id:uid('p'), name:'' };
+      const isNew = !state.projects.find(x=>x.id===existingId);
+      const root = document.getElementById('modalRoot'); root.innerHTML=''; const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
+      const modal = document.createElement('div'); modal.className='modal';
+      modal.innerHTML = `
+        <h3 style="margin-top:0">${isNew? 'New Project':'Edit Project'}</h3>
+        <div class="field"><label>Name</label><input id="p_name" type="text" value="${escapeHtml(p.name)}" /></div>
+        <div style="display:flex;justify-content:space-between;margin-top:8px">
+          <div>
+            <button id="p_save" class="btn">Save</button>
+            <button id="p_cancel" class="btn ghost">Cancel</button>
+          </div>
+          <div>
+            ${isNew ? '' : '<button id="p_delete" class="btn ghost">Delete</button>'}
+          </div>
+        </div>
+      `;
+      backdrop.appendChild(modal); root.appendChild(backdrop); root.style.display='block';
+      document.getElementById('p_cancel').onclick = ()=>{ root.style.display='none'; root.innerHTML=''; }
+      document.getElementById('p_save').onclick = ()=>{
+        const name = document.getElementById('p_name').value.trim(); if(!name){ alert('Name required'); return; }
+        p.name = name; if(isNew) state.projects.push({...p, tasks:[]}); save(); renderProjects(); renderBoard(); root.style.display='none'; root.innerHTML='';
+      }
+      if(!isNew){ document.getElementById('p_delete').onclick = ()=>{
+        if(confirm('Delete project and all tasks?')){ state.projects = state.projects.filter(x=>x.id!==p.id); if(state.activeProjectId===p.id) state.activeProjectId = state.projects[0]?.id || null; save(); renderProjects(); renderBoard(); root.style.display='none'; root.innerHTML=''; }
+      }}
+    }
+
+    // helpers
+    function formatDate(d){ if(!d) return ''; const dt = new Date(d); return dt.toLocaleDateString(); }
+    function escapeHtml(s){ if(!s) return ''; return s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;') }
+
+    // wire events
+    document.getElementById('newTaskBtn').addEventListener('click',()=>openTaskModal(null));
+    document.getElementById('newProjectBtn').addEventListener('click',()=>openProjectModal(null));
+    projectSelect.addEventListener('change', e=>{ state.activeProjectId = e.target.value; save(); renderBoard(); });
+    searchInput.addEventListener('input', ()=>renderBoard());
+
+    // double click column to add quick task
+    document.addEventListener('dblclick', e=>{
+      const col = e.target.closest('.column');
+      if(col){ const heading = col.querySelector('h3').textContent.trim().split('\n')[0]; const project = getActiveProject(); const t = { id:uid('t'), title:'New task',desc:'',priority:'med',status:heading,due:null }; project.tasks.push(t); save(); renderBoard(); }
+    })
+
+    // initial load
+    load(); seed(); renderProjects(); renderBoard();
+
+    // small utility: edit project name by clicking select (ctrl+e)
+    projectSelect.addEventListener('keydown', e=>{ if(e.key === 'e' && (e.ctrlKey||e.metaKey)){ openProjectModal(projectSelect.value); } });
+
+    // expose openTaskModal for card double click
+    window.openTaskModal = openTaskModal;
+
+  </script>
+</body>
+</html>
